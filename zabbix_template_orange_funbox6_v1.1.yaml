@@ -1,0 +1,257 @@
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: 36bff6c29af64692839d077febfc7079
+      name: 'Templates/Network devices'
+  templates:
+    - uuid: e6b97348637f48e7b0bef9be92322d26
+      template: 'Orange FunBox 6 by HTTP'
+      name: 'Orange FunBox 6 by HTTP'
+      description: 'Monitoring Orange FunBox 6 via SAH JSON API'
+      groups:
+        - name: 'Templates/Network devices'
+      items:
+        - uuid: eee798a9000f4f499e2ee2a18774a637
+          name: 'FunBox: API availability'
+          type: DEPENDENT
+          key: funbox.api.available
+          delay: '0'
+          history: 3d
+          trends: '0'
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - 'return 1;'
+          master_item:
+            key: funbox.ethernet.raw
+          triggers:
+            - uuid: 4c3a3e8315b348bc9611042160f01ab1
+              expression: 'nodata(/Orange FunBox 6 by HTTP/funbox.api.available,5m)=1'
+              name: 'FunBox: API unavailable'
+              priority: WARNING
+        - uuid: a690b70a186945cb9dd8e43175a5d79a
+          name: 'FunBox: Get Ethernet data'
+          type: SCRIPT
+          key: funbox.ethernet.raw
+          history: '0'
+          value_type: TEXT
+          trends: '0'
+          params: |
+            var params = JSON.parse(value);
+            var request = new HttpRequest();
+            var token = null;
+            
+            function call(service, method, parameters) {
+                request.clearHeader();
+            
+                request.addHeader(
+                    'Content-Type: application/x-sah-ws-4-call+json'
+                );
+            
+                if (token) {
+                    request.addHeader(
+                        'Authorization: ' +
+                        (method === 'releaseContext' ? 'X-Sah-Logout ' : 'X-Sah ') +
+                        token
+                    );
+            
+                    request.addHeader('X-Context: ' + token);
+                } else {
+                    request.addHeader('Authorization: X-Sah-Login');
+                }
+            
+                var response = request.post(
+                    params.url,
+                    JSON.stringify({
+                        service: service,
+                        method: method,
+                        parameters: parameters
+                    })
+                );
+            
+                if (request.getStatus() !== 200) {
+                    throw 'HTTP error: ' + request.getStatus();
+                }
+            
+                var result = JSON.parse(response);
+            
+                if (result.errors && result.errors.length) {
+                    throw 'FunBox API: ' + result.errors[0].description;
+                }
+            
+                return result;
+            }
+            
+            try {
+                var login = call(
+                    'sah.Device.Information',
+                    'createContext',
+                    {
+                        applicationName: 'webui',
+                        username: params.username,
+                        password: params.password
+                    }
+                );
+            
+                if (!login.data || !login.data.contextID) {
+                    throw 'FunBox login failed';
+                }
+            
+                token = login.data.contextID;
+            
+                var result = call(
+                    'NeMo.Intf.lan',
+                    'getMIBs',
+                    {
+                        mibs: 'eth',
+                        flags: 'eth !wlanvap'
+                    }
+                );
+            
+                if (!result.status || !result.status.eth) {
+                    throw 'Ethernet data unavailable';
+                }
+            
+                return JSON.stringify(result);
+            
+            } finally {
+                if (token) {
+                    try {
+                        call(
+                            'sah.Device.Information',
+                            'releaseContext',
+                            {applicationName: 'webui'}
+                        );
+                    } catch (e) {
+                        Zabbix.log(3, 'FunBox: logout failed');
+                    }
+                }
+            }
+          timeout: 15s
+          parameters:
+            - name: password
+              value: '{$FUNBOX.PASSWORD}'
+            - name: url
+              value: '{$FUNBOX.URL}'
+            - name: username
+              value: '{$FUNBOX.USER}'
+      discovery_rules:
+        - uuid: 5ccdad8ac62447e09f9cd86376e4ed06
+          name: 'Ethernet port discovery'
+          type: DEPENDENT
+          key: funbox.ethernet.discovery
+          delay: '0'
+          item_prototypes:
+            - uuid: d47b5246a1b048078aa82f34f59c62e2
+              name: 'Ethernet {#PORTNUM}: Duplex mode'
+              type: DEPENDENT
+              key: 'funbox.ethernet.duplex[{#PORT}]'
+              delay: '0'
+              history: 3d
+              value_type: CHAR
+              trends: '0'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.status.eth.{#PORT}.CurrentDuplexMode'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: funbox.ethernet.raw
+            - uuid: 0442e09a1add4774a140934a9d367926
+              name: 'Ethernet {#PORTNUM}: Maximum link speed'
+              type: DEPENDENT
+              key: 'funbox.ethernet.maxspeed[{#PORT}]'
+              delay: '0'
+              history: 3d
+              trends: '0'
+              units: '!Mbps'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.status.eth.{#PORT}.MaxBitRateSupported'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: funbox.ethernet.raw
+            - uuid: 1cb12d84212740808c5093e1a3e8d5fd
+              name: 'Ethernet {#PORTNUM}: Current link speed'
+              type: DEPENDENT
+              key: 'funbox.ethernet.speed[{#PORT}]'
+              delay: '0'
+              history: 3d
+              value_type: FLOAT
+              trends: 30d
+              units: '!Mbps'
+              valuemap:
+                name: 'Ethernet link speed'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.status.eth.{#PORT}.CurrentBitRate'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: funbox.ethernet.raw
+            - uuid: b2e856410c5f4d0ca856491c054a6243
+              name: 'Ethernet {#PORTNUM}: Link status'
+              type: DEPENDENT
+              key: 'funbox.ethernet.status[{#PORT}]'
+              delay: '0'
+              history: 3d
+              value_type: CHAR
+              trends: '0'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.status.eth.{#PORT}.CurrentBitRate'
+                - type: JAVASCRIPT
+                  parameters:
+                    - 'return Number(value) > 0 ? "Connected" : "Disconnected";'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: funbox.ethernet.raw
+          trigger_prototypes:
+            - uuid: 84278878ad254a209e58c8cde020c06a
+              expression: |
+                last(/Orange FunBox 6 by HTTP/funbox.ethernet.speed[{#PORT}])>0
+                and
+                last(/Orange FunBox 6 by HTTP/funbox.ethernet.speed[{#PORT}])<last(/Orange FunBox 6 by HTTP/funbox.ethernet.maxspeed[{#PORT}])
+              name: 'Ethernet {#PORTNUM}: Reduced link speed'
+              priority: WARNING
+          master_item:
+            key: funbox.ethernet.raw
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var data = JSON.parse(value);
+                  var ports = data.status.eth;
+                  var result = [];
+                  
+                  Object.keys(ports).forEach(function(port) {
+                      result.push({
+                          "{#PORT}": port,
+                          "{#PORTNUM}": parseInt(port.replace("ETH", ""), 10) + 1
+                      });
+                  });
+                  
+                  return JSON.stringify(result);
+      macros:
+        - macro: '{$FUNBOX.PASSWORD}'
+          type: SECRET_TEXT
+        - macro: '{$FUNBOX.URL}'
+          value: 'http://192.168.1.1/ws'
+        - macro: '{$FUNBOX.USER}'
+          value: admin
+      valuemaps:
+        - uuid: aff5f2c6b904468c8bf17fb35cc03062
+          name: 'Ethernet link speed'
+          mappings:
+            - value: '-1'
+              newvalue: Disconnected
