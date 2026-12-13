@@ -1,0 +1,1046 @@
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: 36bff6c29af64692839d077febfc7079
+      name: 'Templates/Network devices'
+  templates:
+    - uuid: e6b97348637f48e7b0bef9be92322d26
+      template: 'Orange FunBox 6 by HTTP'
+      name: 'Orange FunBox 6 by HTTP'
+      description: 'Monitoring Orange FunBox 6 via SAH JSON API'
+      groups:
+        - name: 'Templates/Network devices'
+      items:
+        - uuid: eee798a9000f4f499e2ee2a18774a637
+          name: 'FunBox: API availability'
+          type: DEPENDENT
+          key: funbox.api.available
+          delay: '0'
+          history: 3d
+          trends: '0'
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - 'return 1;'
+          master_item:
+            key: funbox.ethernet.raw
+          triggers:
+            - uuid: 4c3a3e8315b348bc9611042160f01ab1
+              expression: 'nodata(/Orange FunBox 6 by HTTP/funbox.api.available,{$FUNBOX.ETHERNET.NODATA})=1'
+              name: 'FunBox: API unavailable'
+              priority: WARNING
+        - uuid: a690b70a186945cb9dd8e43175a5d79a
+          name: 'FunBox: Get Ethernet data'
+          type: SCRIPT
+          key: funbox.ethernet.raw
+          delay: '{$FUNBOX.ETHERNET.INTERVAL}'
+          history: '0'
+          value_type: TEXT
+          trends: '0'
+          params: |
+            var params = JSON.parse(value);
+            var request = new HttpRequest();
+            var token = null;
+            
+            function call(service, method, parameters) {
+                request.clearHeader();
+            
+                request.addHeader(
+                    'Content-Type: application/x-sah-ws-4-call+json'
+                );
+            
+                if (token) {
+                    request.addHeader(
+                        'Authorization: ' +
+                        (method === 'releaseContext' ? 'X-Sah-Logout ' : 'X-Sah ') +
+                        token
+                    );
+            
+                    request.addHeader('X-Context: ' + token);
+                } else {
+                    request.addHeader('Authorization: X-Sah-Login');
+                }
+            
+                var response = request.post(
+                    params.url,
+                    JSON.stringify({
+                        service: service,
+                        method: method,
+                        parameters: parameters
+                    })
+                );
+            
+                if (request.getStatus() !== 200) {
+                    throw 'HTTP error: ' + request.getStatus();
+                }
+            
+                var result = JSON.parse(response);
+            
+                if (result.errors && result.errors.length) {
+                    throw 'FunBox API: ' + result.errors[0].description;
+                }
+            
+                return result;
+            }
+            
+            try {
+                var login = call(
+                    'sah.Device.Information',
+                    'createContext',
+                    {
+                        applicationName: 'webui',
+                        username: params.username,
+                        password: params.password
+                    }
+                );
+            
+                if (!login.data || !login.data.contextID) {
+                    throw 'FunBox login failed';
+                }
+            
+                token = login.data.contextID;
+            
+                var result = call(
+                    'NeMo.Intf.lan',
+                    'getMIBs',
+                    {
+                        mibs: 'eth',
+                        flags: 'eth !wlanvap'
+                    }
+                );
+            
+                if (!result.status || !result.status.eth) {
+                    throw 'Ethernet data unavailable';
+                }
+            
+                return JSON.stringify(result);
+            
+            } finally {
+                if (token) {
+                    try {
+                        call(
+                            'sah.Device.Information',
+                            'releaseContext',
+                            {applicationName: 'webui'}
+                        );
+                    } catch (e) {
+                        Zabbix.log(3, 'FunBox: logout failed');
+                    }
+                }
+            }
+          timeout: 15s
+          parameters:
+            - name: password
+              value: '{$FUNBOX.PASSWORD}'
+            - name: url
+              value: '{$FUNBOX.URL}'
+            - name: username
+              value: '{$FUNBOX.USER}'
+        - uuid: d25f44ae520149f38aee5243f8bfe6a0
+          name: 'FunBox: GPON data availability'
+          type: DEPENDENT
+          key: funbox.gpon.available
+          delay: '0'
+          history: 3d
+          trends: '0'
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - 'return 1;'
+          master_item:
+            key: funbox.gpon.raw
+          triggers:
+            - uuid: c3dca93dbfd843129dce1d7840fa3944
+              expression: 'nodata(/Orange FunBox 6 by HTTP/funbox.gpon.available,{$FUNBOX.GPON.NODATA})=1'
+              name: 'FunBox: GPON data unavailable'
+              priority: WARNING
+        - uuid: c3c5033de2694aa88180782472ffbc37
+          name: 'FunBox: GPON ONT bias current'
+          type: DEPENDENT
+          key: funbox.gpon.bias
+          delay: '0'
+          history: 3d
+          value_type: FLOAT
+          trends: 30d
+          units: '!mA'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0.Bias
+            - type: MULTIPLIER
+              parameters:
+                - '0.0001'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: funbox.gpon.raw
+        - uuid: 90e71a429e5f4a0d94dbca921286036e
+          name: 'FunBox: GPON ONT firmware version'
+          type: DEPENDENT
+          key: funbox.gpon.firmware
+          delay: '0'
+          history: 30d
+          value_type: CHAR
+          trends: '0'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var data = JSON.parse(value);
+                  var active = Number(data.ONTSoftwareVersionActive);
+                  
+                  if (active !== 0 && active !== 1) {
+                      throw 'Unknown active ONT firmware slot';
+                  }
+                  
+                  var version = data['ONTSoftwareVersion' + active];
+                  
+                  if (!version) {
+                      throw 'ONT firmware version unavailable';
+                  }
+                  
+                  return version;
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          master_item:
+            key: funbox.gpon.raw
+        - uuid: e8fbccba92df4c88ae6ebee7c12de907
+          name: 'FunBox: GPON downstream rate'
+          type: DEPENDENT
+          key: funbox.gpon.rate.downstream
+          delay: '0'
+          history: 3d
+          value_type: FLOAT
+          trends: '0'
+          units: '!Mbps'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0.DownstreamCurrRate
+            - type: MULTIPLIER
+              parameters:
+                - '0.001'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: funbox.gpon.raw
+        - uuid: 841008a4c4aa483b8e914a1181f1a1fc
+          name: 'FunBox: GPON upstream rate'
+          type: DEPENDENT
+          key: funbox.gpon.rate.upstream
+          delay: '0'
+          history: 3d
+          value_type: FLOAT
+          trends: '0'
+          units: '!Mbps'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0.UpstreamCurrRate
+            - type: MULTIPLIER
+              parameters:
+                - '0.001'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: funbox.gpon.raw
+        - uuid: de755035eb37437e8058307b1cf166f1
+          name: 'FunBox: Get GPON data'
+          type: SCRIPT
+          key: funbox.gpon.raw
+          delay: '{$FUNBOX.GPON.INTERVAL}'
+          history: '0'
+          value_type: TEXT
+          trends: '0'
+          params: |
+            var params = JSON.parse(value);
+            var request = new HttpRequest();
+            var token = null;
+            
+            function call(service, method, parameters) {
+                request.clearHeader();
+                request.addHeader(
+                    'Content-Type: application/x-sah-ws-4-call+json'
+                );
+            
+                if (token) {
+                    request.addHeader(
+                        'Authorization: ' +
+                        (method === 'releaseContext'
+                            ? 'X-Sah-Logout '
+                            : 'X-Sah ') + token
+                    );
+                    request.addHeader('X-Context: ' + token);
+                } else {
+                    request.addHeader('Authorization: X-Sah-Login');
+                }
+            
+                var response = request.post(
+                    params.url,
+                    JSON.stringify({
+                        service: service,
+                        method: method,
+                        parameters: parameters
+                    })
+                );
+            
+                if (request.getStatus() !== 200) {
+                    throw 'HTTP error: ' + request.getStatus() + ' | Service: ' + service + ' | Method: ' + method;
+                }
+            
+                var result = JSON.parse(response);
+            
+                if (result.errors && result.errors.length) {
+                    throw 'FunBox API: ' + result.errors[0].description;
+                }
+            
+                return result;
+            }
+            
+            try {
+                var login = call(
+                    'sah.Device.Information',
+                    'createContext',
+                    {
+                        applicationName: 'webui',
+                        username: params.username,
+                        password: params.password
+                    }
+                );
+            
+                if (!login.data || !login.data.contextID) {
+                    throw 'FunBox login failed';
+                }
+            
+                token = login.data.contextID;
+            
+                var result = call(
+                    'NeMo.Intf.veip0',
+                    'getMIBs',
+                    {mibs: 'gpon'}
+                );
+            
+                if (!result.status ||
+                    !result.status.gpon ||
+                    !result.status.gpon.veip0) {
+                    throw 'GPON data unavailable';
+                }
+            
+                return JSON.stringify(result);
+            
+            } finally {
+                if (token) {
+                    try {
+                        call(
+                            'sah.Device.Information',
+                            'releaseContext',
+                            {applicationName: 'webui'}
+                        );
+                    } catch (e) {
+                        Zabbix.log(3, 'FunBox GPON: logout failed');
+                    }
+                }
+            }
+          description: 'Collect GPON optical and diagnostic parameters via FunBox SAH API.'
+          timeout: 15s
+          parameters:
+            - name: password
+              value: '{$FUNBOX.PASSWORD}'
+            - name: url
+              value: '{$FUNBOX.URL}'
+            - name: username
+              value: '{$FUNBOX.USER}'
+        - uuid: 3a3dda96cb94415bb5054346e10e3f9d
+          name: 'FunBox: GPON rogue ONU status'
+          type: DEPENDENT
+          key: funbox.gpon.rogue
+          delay: '0'
+          history: 3d
+          trends: '0'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0.RogueOnu
+            - type: BOOL_TO_DECIMAL
+              parameters:
+                - ''
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: funbox.gpon.raw
+          triggers:
+            - uuid: ce27f5645e704bb797f9cd2179e0039e
+              expression: 'last(/Orange FunBox 6 by HTTP/funbox.gpon.rogue)=1'
+              name: 'FunBox: GPON rogue ONU detected'
+              priority: WARNING
+        - uuid: 42ee449c32ab49188e3f5888446e7f42
+          name: 'FunBox: GPON rogue ONU count'
+          type: DEPENDENT
+          key: funbox.gpon.rogue.count
+          delay: '0'
+          history: 3d
+          trends: '0'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0.RogueOnuCount
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: funbox.gpon.raw
+        - uuid: 769f985dfd914634938ff0aee9964d31
+          name: 'FunBox: GPON optical RX power'
+          type: DEPENDENT
+          key: funbox.gpon.rx.power
+          delay: '0'
+          history: 3d
+          value_type: FLOAT
+          trends: 30d
+          units: '!dBm'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0.SignalRxPower
+            - type: MULTIPLIER
+              parameters:
+                - '0.001'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: funbox.gpon.raw
+          triggers:
+            - uuid: 395c60263f4246f2a963a66409f45e36
+              expression: 'last(/Orange FunBox 6 by HTTP/funbox.gpon.rx.power)<{$FUNBOX.GPON.RX.MIN.CRIT}'
+              name: 'FunBox: GPON critical optical RX power'
+              priority: HIGH
+            - uuid: 54734a69eba24f0a9235d3e82f46fb7f
+              expression: 'last(/Orange FunBox 6 by HTTP/funbox.gpon.rx.power)<{$FUNBOX.GPON.RX.MIN.WARN} and last(/Orange FunBox 6 by HTTP/funbox.gpon.rx.power)>={$FUNBOX.GPON.RX.MIN.CRIT}'
+              name: 'FunBox: GPON low optical RX power'
+              priority: WARNING
+        - uuid: c8e527315f1c4d2f9e00e5b3c95d077c
+          name: 'FunBox: GPON connection state'
+          type: DEPENDENT
+          key: funbox.gpon.state
+          delay: '0'
+          history: 3d
+          value_type: CHAR
+          trends: '0'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0.OnuState
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: funbox.gpon.raw
+          triggers:
+            - uuid: dce0e5b6a7ba4edcb8816d675e962dc6
+              expression: 'last(/Orange FunBox 6 by HTTP/funbox.gpon.state)<>"O5_Operation"'
+              name: 'FunBox: GPON connection not operational'
+              priority: HIGH
+        - uuid: 5ecdfca3e36a4960862f0ec55fd701dc
+          name: 'FunBox: GPON ONT temperature'
+          type: DEPENDENT
+          key: funbox.gpon.temperature
+          delay: '0'
+          history: 3d
+          value_type: FLOAT
+          trends: 30d
+          units: '!°C'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0.Temperature
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: funbox.gpon.raw
+          triggers:
+            - uuid: 8b19c09e9fd8427e8b837f73f887447f
+              expression: 'last(/Orange FunBox 6 by HTTP/funbox.gpon.temperature)>{$FUNBOX.GPON.TEMP.MAX}'
+              name: 'FunBox: GPON high ONT temperature'
+              priority: WARNING
+        - uuid: 4b1705281a494ebcb52f91862dc283c7
+          name: 'FunBox: GPON optical TX power'
+          type: DEPENDENT
+          key: funbox.gpon.tx.power
+          delay: '0'
+          history: 3d
+          trends: 30d
+          units: '!dBm'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0.SignalTxPower
+            - type: MULTIPLIER
+              parameters:
+                - '0.001'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: funbox.gpon.raw
+        - uuid: 9d026c2c5a74480f93664e5365fcb2f1
+          name: 'FunBox: GPON ONT voltage'
+          type: DEPENDENT
+          key: funbox.gpon.voltage
+          delay: '0'
+          history: 3d
+          value_type: FLOAT
+          trends: 30d
+          units: '!V'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status.gpon.veip0.Voltage
+            - type: MULTIPLIER
+              parameters:
+                - '0.0001'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: funbox.gpon.raw
+        - uuid: 7e753cb9638a4a60b527d9063316a3b0
+          name: 'FunBox: Speedtest Download'
+          type: DEPENDENT
+          key: funbox.speedtest.download
+          delay: '0'
+          history: 3d
+          value_type: FLOAT
+          trends: 30d
+          units: '!Mbps'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.download_mbps
+          master_item:
+            key: funbox.speedtest.raw
+          triggers:
+            - uuid: feceea2aad71445592dc1ee405a69918
+              expression: 'last(/Orange FunBox 6 by HTTP/funbox.speedtest.download)<({$FUNBOX.SPEEDTEST.DOWNLOAD.EXPECTED}*{$FUNBOX.SPEEDTEST.THRESHOLD}/100)'
+              name: 'FunBox: Low download speed'
+              priority: WARNING
+            - uuid: 135aedf58ad94934a0d71266e156b846
+              expression: 'nodata(/Orange FunBox 6 by HTTP/funbox.speedtest.download,{$FUNBOX.SPEEDTEST.NODATA})=1'
+              name: 'FunBox: No recent speedtest results'
+              priority: WARNING
+        - uuid: f87eb369fe9b4a92ae2c1d82d83b282e
+          name: 'FunBox: Speedtest Download latency'
+          type: DEPENDENT
+          key: funbox.speedtest.latency.download
+          delay: '0'
+          history: 3d
+          value_type: FLOAT
+          trends: 30d
+          units: '!ms'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.download_latency_ms
+          master_item:
+            key: funbox.speedtest.raw
+        - uuid: 3a4c28fbf1a94cb39398da4f475a9e14
+          name: 'FunBox: Speedtest Upload latency'
+          type: DEPENDENT
+          key: funbox.speedtest.latency.upload
+          delay: '0'
+          history: 3d
+          value_type: FLOAT
+          trends: 30d
+          units: '!ms'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.upload_latency_ms
+          master_item:
+            key: funbox.speedtest.raw
+        - uuid: 99dd8d47c1894f4aba659a19a05fd480
+          name: 'FunBox: Get Speedtest data'
+          type: SCRIPT
+          key: funbox.speedtest.raw
+          delay: '{$FUNBOX.SPEEDTEST.INTERVAL}'
+          history: '0'
+          value_type: TEXT
+          trends: '0'
+          params: |
+            var params = JSON.parse(value);
+            var request = new HttpRequest();
+            var token = null;
+            var started = Date.now();
+            
+            function call(service, method, parameters) {
+                request.clearHeader();
+                request.addHeader(
+                    'Content-Type: application/x-sah-ws-4-call+json'
+                );
+            
+                if (token) {
+                    request.addHeader(
+                        'Authorization: ' +
+                        (method === 'releaseContext'
+                            ? 'X-Sah-Logout '
+                            : 'X-Sah ') + token
+                    );
+                    request.addHeader('X-Context: ' + token);
+                } else {
+                    request.addHeader('Authorization: X-Sah-Login');
+                }
+            
+                var response = request.post(
+                    params.url,
+                    JSON.stringify({
+                        service: service,
+                        method: method,
+                        parameters: parameters
+                    })
+                );
+            
+                if (request.getStatus() !== 200) {
+                    throw 'HTTP error: ' + request.getStatus() +
+                        ' | Service: ' + service +
+                        ' | Method: ' + method;
+                }
+            
+                var result = JSON.parse(response);
+            
+                if (result.errors && result.errors.length) {
+                    throw 'FunBox API: ' + result.errors[0].description;
+                }
+            
+                return result;
+            }
+            
+            function getDiagnostics(direction) {
+                var result = call(
+                    'SpeedTest.Diagnostics.' + direction,
+                    'get',
+                    {}
+                );
+            
+                if (!result.status || !result.status.DiagnosticsState) {
+                    throw 'Missing diagnostic state: ' + direction;
+                }
+            
+                return result.status;
+            }
+            
+            function getState(direction) {
+                return getDiagnostics(direction).DiagnosticsState;
+            }
+            
+            function getResult(direction) {
+                var result = call(
+                    'SpeedTest.Diagnostics.' + direction +
+                    '.Results.LastResult',
+                    'get',
+                    {}
+                );
+            
+                return result.status || {};
+            }
+            
+            function timestamp(result) {
+                return Number(result.EndTimestamp || 0);
+            }
+            
+            function previousTimestamp(direction, diagnostics) {
+                var entries = diagnostics.ResultNumberOfEntries;
+            
+                // First run: no previous measurements available.
+                if (entries === 0 || entries === '0') {
+                    return 0;
+                }
+            
+                // Existing measurements or unknown entry count.
+                var result = getResult(direction);
+                var previous = timestamp(result);
+            
+                if (!isFinite(previous) || previous <= 0) {
+                    throw 'Invalid previous timestamp: ' + direction;
+                }
+            
+                return previous;
+            }
+            
+            function metric(result, field) {
+                var raw = result[field];
+            
+                if (raw === undefined || raw === null || raw === '') {
+                    throw 'Missing metric: ' + field;
+                }
+            
+                var number = Number(raw);
+            
+                if (!isFinite(number) || number < 0) {
+                    throw 'Invalid metric: ' + field;
+                }
+            
+                return number;
+            }
+            
+            try {
+                var login = call(
+                    'sah.Device.Information',
+                    'createContext',
+                    {
+                        applicationName: 'webui',
+                        username: params.username,
+                        password: params.password
+                    }
+                );
+            
+                if (!login.data || !login.data.contextID) {
+                    throw 'FunBox login failed';
+                }
+            
+                token = login.data.contextID;
+            
+                // Read diagnostic states and result counts.
+                var downDiagnostics = getDiagnostics('Downstream');
+                var upDiagnostics = getDiagnostics('Upstream');
+            
+                var downState = downDiagnostics.DiagnosticsState;
+                var upState = upDiagnostics.DiagnosticsState;
+            
+                // Avoid starting another active test.
+                if (/^(Requested|Running|InProgress)$/i.test(downState) ||
+                    /^(Requested|Running|InProgress)$/i.test(upState)) {
+                    throw 'Speedtest already running';
+                }
+            
+                // Save previous timestamps or use zero for the first run.
+                var oldDown = previousTimestamp(
+                    'Downstream',
+                    downDiagnostics
+                );
+            
+                var oldUp = previousTimestamp(
+                    'Upstream',
+                    upDiagnostics
+                );
+            
+                // Start a new WAN speedtest.
+                var launch = call('SpeedTest', 'launchWANTest', null);
+            
+                if (launch.status !== true) {
+                    throw 'Speedtest launch failed';
+                }
+            
+                // Wait for fresh results in both directions.
+                while (Date.now() - started < 45000) {
+                    Zabbix.sleep(2000);
+            
+                    downState = getState('Downstream');
+                    upState = getState('Upstream');
+            
+                    if (/^Error/i.test(downState) ||
+                        /^Error/i.test(upState)) {
+                        throw 'Speedtest failed: ' +
+                            downState + ' / ' + upState;
+                    }
+            
+                    if (downState !== 'Completed' ||
+                        upState !== 'Completed') {
+                        continue;
+                    }
+            
+                    var down = getResult('Downstream');
+                    var up = getResult('Upstream');
+            
+                    var downTimestamp = timestamp(down);
+                    var upTimestamp = timestamp(up);
+            
+                    if (!isFinite(downTimestamp) ||
+                        !isFinite(upTimestamp) ||
+                        !(downTimestamp > oldDown) ||
+                        !(upTimestamp > oldUp)) {
+                        continue;
+                    }
+            
+                    return JSON.stringify({
+                        download_mbps: metric(down, 'BandwidthRate') / 1000,
+                        upload_mbps: metric(up, 'BandwidthRate') / 1000,
+                        download_latency_ms: metric(down, 'Latency'),
+                        upload_latency_ms: metric(up, 'Latency'),
+                        download_timestamp: downTimestamp,
+                        upload_timestamp: upTimestamp
+                    });
+                }
+            
+                throw 'Timeout waiting for fresh speedtest results';
+            
+            } finally {
+                if (token) {
+                    try {
+                        call(
+                            'sah.Device.Information',
+                            'releaseContext',
+                            {applicationName: 'webui'}
+                        );
+                    } catch (e) {
+                        Zabbix.log(3, 'FunBox Speedtest: logout failed');
+                    }
+                }
+            }
+          description: 'Collect WAN speedtest results via FunBox SAH API.'
+          timeout: 60s
+          parameters:
+            - name: password
+              value: '{$FUNBOX.PASSWORD}'
+            - name: url
+              value: '{$FUNBOX.URL}'
+            - name: username
+              value: '{$FUNBOX.USER}'
+        - uuid: cc412799d3764577bd377e636a9b62fe
+          name: 'FunBox: Speedtest Upload'
+          type: DEPENDENT
+          key: funbox.speedtest.upload
+          delay: '0'
+          history: 3d
+          value_type: FLOAT
+          trends: 30d
+          units: '!Mbps'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.upload_mbps
+          master_item:
+            key: funbox.speedtest.raw
+          triggers:
+            - uuid: e0376ecc22344545803919ba8a22623a
+              expression: 'last(/Orange FunBox 6 by HTTP/funbox.speedtest.upload)<({$FUNBOX.SPEEDTEST.UPLOAD.EXPECTED}*{$FUNBOX.SPEEDTEST.THRESHOLD}/100)'
+              name: 'FunBox: Low upload speed'
+              priority: WARNING
+      discovery_rules:
+        - uuid: 5ccdad8ac62447e09f9cd86376e4ed06
+          name: 'Ethernet port discovery'
+          type: DEPENDENT
+          key: funbox.ethernet.discovery
+          delay: '0'
+          item_prototypes:
+            - uuid: d47b5246a1b048078aa82f34f59c62e2
+              name: 'Ethernet {#PORTNUM}: Duplex mode'
+              type: DEPENDENT
+              key: 'funbox.ethernet.duplex[{#PORT}]'
+              delay: '0'
+              history: 3d
+              value_type: CHAR
+              trends: '0'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.status.eth.{#PORT}.CurrentDuplexMode'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: funbox.ethernet.raw
+            - uuid: 0442e09a1add4774a140934a9d367926
+              name: 'Ethernet {#PORTNUM}: Maximum link speed'
+              type: DEPENDENT
+              key: 'funbox.ethernet.maxspeed[{#PORT}]'
+              delay: '0'
+              history: 3d
+              trends: '0'
+              units: '!Mbps'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.status.eth.{#PORT}.MaxBitRateSupported'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: funbox.ethernet.raw
+            - uuid: 1cb12d84212740808c5093e1a3e8d5fd
+              name: 'Ethernet {#PORTNUM}: Current link speed'
+              type: DEPENDENT
+              key: 'funbox.ethernet.speed[{#PORT}]'
+              delay: '0'
+              history: 3d
+              value_type: FLOAT
+              trends: 30d
+              units: '!Mbps'
+              valuemap:
+                name: 'Ethernet link speed'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.status.eth.{#PORT}.CurrentBitRate'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: funbox.ethernet.raw
+            - uuid: b2e856410c5f4d0ca856491c054a6243
+              name: 'Ethernet {#PORTNUM}: Link status'
+              type: DEPENDENT
+              key: 'funbox.ethernet.status[{#PORT}]'
+              delay: '0'
+              history: 3d
+              value_type: CHAR
+              trends: '0'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.status.eth.{#PORT}.CurrentBitRate'
+                - type: JAVASCRIPT
+                  parameters:
+                    - 'return Number(value) > 0 ? "Connected" : "Disconnected";'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: funbox.ethernet.raw
+          trigger_prototypes:
+            - uuid: 84278878ad254a209e58c8cde020c06a
+              expression: |
+                last(/Orange FunBox 6 by HTTP/funbox.ethernet.speed[{#PORT}])>0
+                and
+                last(/Orange FunBox 6 by HTTP/funbox.ethernet.speed[{#PORT}])<last(/Orange FunBox 6 by HTTP/funbox.ethernet.maxspeed[{#PORT}])
+              name: 'Ethernet {#PORTNUM}: Reduced link speed'
+              priority: WARNING
+          master_item:
+            key: funbox.ethernet.raw
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var data = JSON.parse(value);
+                  var ports = data.status.eth;
+                  var result = [];
+                  
+                  Object.keys(ports).forEach(function(port) {
+                      result.push({
+                          "{#PORT}": port,
+                          "{#PORTNUM}": parseInt(port.replace("ETH", ""), 10) + 1
+                      });
+                  });
+                  
+                  return JSON.stringify(result);
+      macros:
+        - macro: '{$FUNBOX.ETHERNET.INTERVAL}'
+          value: 15m
+          description: 'Ethernet data collection interval'
+        - macro: '{$FUNBOX.ETHERNET.NODATA}'
+          value: 45m
+          description: 'Maximum allowed time without Ethernet data'
+        - macro: '{$FUNBOX.GPON.INTERVAL}'
+          value: 15m
+          description: 'GPON data collection interval'
+        - macro: '{$FUNBOX.GPON.NODATA}'
+          value: 45m
+          description: 'Maximum allowed time without GPON data'
+        - macro: '{$FUNBOX.GPON.RX.MIN.CRIT}'
+          value: '-27'
+          description: 'Critical optical RX power threshold in dBm.'
+        - macro: '{$FUNBOX.GPON.RX.MIN.WARN}'
+          value: '-25'
+          description: 'Low optical RX power warning threshold in dBm.'
+        - macro: '{$FUNBOX.GPON.TEMP.MAX}'
+          value: '70'
+          description: 'Maximum acceptable ONT temperature in Celsius.'
+        - macro: '{$FUNBOX.PASSWORD}'
+          type: SECRET_TEXT
+          description: Password
+        - macro: '{$FUNBOX.SPEEDTEST.DOWNLOAD.EXPECTED}'
+          value: '600'
+          description: 'Expected download speed in Mbps'
+        - macro: '{$FUNBOX.SPEEDTEST.INTERVAL}'
+          value: 1h
+          description: 'WAN speedtest execution interval'
+        - macro: '{$FUNBOX.SPEEDTEST.NODATA}'
+          value: 3h
+          description: 'Maximum allowed time without fresh WAN speedtest results.'
+        - macro: '{$FUNBOX.SPEEDTEST.THRESHOLD}'
+          value: '80'
+          description: 'Minimum acceptable speed as a percentage of expected speed.'
+        - macro: '{$FUNBOX.SPEEDTEST.UPLOAD.EXPECTED}'
+          value: '100'
+          description: 'Expected upload speed in Mbps'
+        - macro: '{$FUNBOX.URL}'
+          value: 'http://192.168.1.1/ws'
+          description: 'IP Adress'
+        - macro: '{$FUNBOX.USER}'
+          value: admin
+          description: Login
+      valuemaps:
+        - uuid: aff5f2c6b904468c8bf17fb35cc03062
+          name: 'Ethernet link speed'
+          mappings:
+            - value: '-1'
+              newvalue: Disconnected
+  graphs:
+    - uuid: 217507334fc9446b9f42fc83e0f4178c
+      name: 'FunBox: GPON ONT temperature'
+      show_work_period: 'NO'
+      show_triggers: 'NO'
+      graph_items:
+        - drawtype: BOLD_LINE
+          color: FF9800
+          item:
+            host: 'Orange FunBox 6 by HTTP'
+            key: funbox.gpon.temperature
+    - uuid: fe1df13346ac4b269961975ec88a58e8
+      name: 'FunBox: GPON optical power'
+      show_work_period: 'NO'
+      show_triggers: 'NO'
+      graph_items:
+        - drawtype: BOLD_LINE
+          color: 2196F3
+          item:
+            host: 'Orange FunBox 6 by HTTP'
+            key: funbox.gpon.rx.power
+        - sortorder: '1'
+          drawtype: BOLD_LINE
+          color: 4CAF50
+          item:
+            host: 'Orange FunBox 6 by HTTP'
+            key: funbox.gpon.tx.power
+    - uuid: 16127fb0c4854e9795caa7113bf7d0db
+      name: 'FunBox: WAN speedtest'
+      show_work_period: 'NO'
+      show_triggers: 'NO'
+      ymin_type_1: FIXED
+      graph_items:
+        - drawtype: BOLD_LINE
+          color: 2196F3
+          item:
+            host: 'Orange FunBox 6 by HTTP'
+            key: funbox.speedtest.download
+        - sortorder: '1'
+          drawtype: BOLD_LINE
+          color: 4CAF50
+          item:
+            host: 'Orange FunBox 6 by HTTP'
+            key: funbox.speedtest.upload
+    - uuid: 36d2691933624c2c8ae2a1031c650046
+      name: 'FunBox: WAN speedtest latency'
+      show_work_period: 'NO'
+      show_triggers: 'NO'
+      ymin_type_1: FIXED
+      graph_items:
+        - drawtype: BOLD_LINE
+          color: 2196F3
+          item:
+            host: 'Orange FunBox 6 by HTTP'
+            key: funbox.speedtest.latency.download
+        - sortorder: '1'
+          drawtype: BOLD_LINE
+          color: 4CAF50
+          item:
+            host: 'Orange FunBox 6 by HTTP'
+            key: funbox.speedtest.latency.upload
