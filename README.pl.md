@@ -4,8 +4,8 @@
 
 Tworzony przez społeczność szablon Zabbix do monitorowania routera Orange FunBox 6 za pomocą jego wewnętrznego API SAH JSON.
 
-**Aktualna wersja:** 1.2  
-**Kompatybilność:** Zabbix 7.0 LTS  
+**Aktualna wersja:** 1.2.1  
+**Format eksportu:** Zabbix 7.0; skrypt v1.2.1 przetestowany na Zabbix 8.0.0 (patrz wyniki testów).  
 **Licencja:** MIT
 
 ## Funkcjonalności
@@ -47,14 +47,14 @@ Tworzony przez społeczność szablon Zabbix do monitorowania routera Orange Fun
 ## Wymagania
 
 - Router Orange FunBox 6.
-- Zabbix 7.0 LTS.
+- Zabbix 7.0 LTS (wersja bazowa v1.2).
 - Dostęp sieciowy z serwera Zabbix do routera.
 - Dane logowania administratora FunBoxa.
 - Aktywne połączenie GPON do monitorowania parametrów optycznych.
 
 ## Instalacja
 
-1. Pobierz plik `zabbix_template_orange_funbox6_v1.2.yaml`.
+1. Pobierz plik `zabbix_template_orange_funbox6_v1.2.1.yaml`.
 2. Otwórz panel administracyjny Zabbixa.
 3. Przejdź do **Data collection → Templates**.
 4. Kliknij **Import** i wybierz pobrany plik YAML.
@@ -65,17 +65,17 @@ Tworzony przez społeczność szablon Zabbix do monitorowania routera Orange Fun
 9. Poczekaj na automatyczne wykrycie portów Ethernet i pierwsze pomiary.
 10. Sprawdź pobrane dane w sekcji **Monitoring → Latest data**.
 
-## Aktualizacja z wersji v1.1
+## Aktualizacja z wersji v1.1 lub v1.2
 
 1. Wykonaj kopię zapasową konfiguracji i bazy danych Zabbixa.
-2. Pobierz plik YAML w wersji v1.2.
+2. Pobierz plik YAML w wersji v1.2.1.
 3. Przejdź do **Data collection → Templates → Import**.
 4. Wybierz nowy plik YAML.
 5. Zaznacz opcje **Create new** oraz **Update existing**.
 6. Pozostaw opcję **Delete missing** odznaczoną.
 7. Sprawdź proponowane zmiany i zatwierdź import.
 8. Zweryfikuj istniejące makra hosta oraz dane logowania administratora.
-9. Skonfiguruj nowe makra Speedtest i GPON zgodnie z potrzebami.
+9. Zweryfikuj makra Speedtest i GPON oraz nadpisz adres routera na poziomie hosta, jeśli to konieczne.
 10. Sprawdź poprawność pobierania danych.
 
 Nie usuwaj istniejącego szablonu przed aktualizacją.
@@ -246,7 +246,7 @@ Rozwiązanie ogranicza liczbę zbędnych sesji API oraz operacji zapisu do bazy 
 - Szablon powinien być używany wyłącznie w zaufanej sieci lokalnej.
 - Nie należy udostępniać API administracyjnego routera bezpośrednio w Internecie.
 
-## Środowisko testowe
+## Środowisko testowe (wersja bazowa v1.2)
 
 - Orange FunBox 6 z aktywnym połączeniem GPON.
 - Zabbix 7.0 LTS.
@@ -279,13 +279,20 @@ Symulowane scenariusze działania Speedtest obejmują:
 - Obsługę przekroczenia limitu czasu.
 - Wykrycie już trwającego testu.
 
+### Walidacja v1.2.1 (18.12.2026)
+
+- Poprawiony skrypt Speedtest zweryfikowano na Orange FunBox 6 z Zabbix 8.0.0, Fedora 44, Podman i PostgreSQL 16: jeden pomiar ręczny i dwa automatyczne zakończyły się poprawnie; wszystkie pięć elementów Speedtest otrzymało dane, a host nie miał elementów Not supported.
+- Dziewięć symulowanych scenariuszy JavaScript zakończyło się pozytywnie: brak rekordów, pusty rekord (zera liczbowe i tekstowe), prawidłowy wynik, uszkodzony rekord poprzedni, nieaktualne wyniki, błąd API, przekroczenie czasu i trwający test.
+- Plik publikacji zachowuje format eksportu 7.0, wszystkie 43 UUID, klucze i dotychczasowe ustawienia poza skryptem Speedtest. Skrypt jest identyczny z wersją produkcyjną.
+- Nie wykonano czystego importu ani aktualizacji z użyciem pliku v1.2.1 na Zabbix 7.0 LTS lub 8.0. Wcześniejsze wyniki v1.2 mają charakter historyczny.
+
 ## Znane ograniczenia
 
 - Szablon wykorzystuje wewnętrzne API routera, które może ulec zmianie po aktualizacji oprogramowania.
 - Nie testowano kompatybilności z innymi modelami FunBoxa.
-- Nie zweryfikowano działania z innymi wersjami Zabbixa.
+- Nie potwierdzono zgodności poza środowiskami i testami opisanymi powyżej.
 - Jednostki opóźnień Speedtest oraz niektóre przeliczniki parametrów GPON ustalono na podstawie wartości API i obserwacji interfejsu routera, a nie oficjalnej dokumentacji API.
-- Pierwsze wykonanie Speedtest bez wcześniejszych wyników sprawdzono w symulacji, nie na routerze z pustą historią pomiarów.
+- Pusty rekord zgłaszany przez fizyczny FunBox przetestowano na Zabbix 8.0.0. Odpowiedź z zerową liczbą rekordów sprawdzono wyłącznie w symulacji.
 - Jednoczesne żądania uruchomienia Speedtest mogą nadal powodować konflikty czasowe.
 - Nie odtworzono wszystkich warunków alarmowych na fizycznym sprzęcie.
 - Zachowanie historii danych podczas aktualizacji szablonu nie zostało niezależnie przetestowane.
@@ -295,6 +302,13 @@ Symulowane scenariusze działania Speedtest obejmują:
 - Monitorowanie GPON wymaga dostępności odpowiednich danych diagnostycznych w API routera.
 
 ## Historia zmian
+
+### v1.2.1
+
+- Naprawiono błąd Speedtest `Invalid previous timestamp: Downstream` występujący, gdy router zgłasza pusty rekord mimo niezerowej liczby wyników.
+- Dodano obsługę potwierdzonego niezainicjalizowanego rekordu bez rezygnacji z kontroli błędnych znaczników czasu i świeżości wyników.
+- Zachowano oryginalną strukturę eksportu 7.0, UUID, makra, interwały i wykresy.
+- Udokumentowano testy fizyczne, symulacje oraz ograniczenia dotyczące testów importu.
 
 ### v1.2
 

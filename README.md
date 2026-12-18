@@ -4,8 +4,8 @@
 
 A community-developed Zabbix template for monitoring the Orange FunBox 6 router using its internal SAH JSON API.
 
-**Current version:** 1.2  
-**Zabbix compatibility:** 7.0 LTS  
+**Current version:** 1.2.1  
+**Template export format:** Zabbix 7.0; v1.2.1 script tested on Zabbix 8.0.0 (see Validation).  
 **License:** MIT
 
 ## Features
@@ -53,14 +53,14 @@ A community-developed Zabbix template for monitoring the Orange FunBox 6 router 
 ## Requirements
 
 - Orange FunBox 6 router.
-- Zabbix 7.0 LTS.
+- Zabbix 7.0 LTS (v1.2 baseline).
 - Network access from the Zabbix server to the router.
 - FunBox administrator credentials.
 - An active GPON connection for optical monitoring.
 
 ## Installation
 
-1. Download `zabbix_template_orange_funbox6_v1.2.yaml`.
+1. Download `zabbix_template_orange_funbox6_v1.2.1.yaml`.
 2. Open the Zabbix web interface.
 3. Navigate to **Data collection → Templates**.
 4. Click **Import** and select the downloaded YAML file.
@@ -71,17 +71,17 @@ A community-developed Zabbix template for monitoring the Orange FunBox 6 router 
 9. Wait for automatic Ethernet port discovery and initial data collection.
 10. Verify the collected metrics under **Monitoring → Latest data**.
 
-## Upgrading from v1.1
+## Upgrading from v1.1 or v1.2
 
 1. Back up your Zabbix configuration and database.
-2. Download the v1.2 YAML file.
+2. Download the v1.2.1 YAML file.
 3. Navigate to **Data collection → Templates → Import**.
 4. Select the new YAML file.
 5. Enable **Create new** and **Update existing**.
 6. Leave **Delete missing** disabled.
 7. Review the proposed changes and confirm the import.
 8. Verify your existing host macros and administrator credentials.
-9. Configure the new Speedtest and GPON macros as required.
+9. Verify the Speedtest and GPON macros and override the router URL at host level if needed.
 10. Verify that data collection is working correctly.
 
 Do not delete the existing template before upgrading.
@@ -260,7 +260,7 @@ Actual retention may also depend on global Zabbix housekeeping settings.
 - Use this template only within a trusted local network.
 - Never expose the router management API directly to the Internet.
 
-## Tested environment
+## Tested environment (v1.2 baseline)
 
 - Orange FunBox 6 with an active GPON connection.
 - Zabbix 7.0 LTS.
@@ -293,13 +293,20 @@ Simulated Speedtest scenarios include:
 - Timeout handling.
 - Detection of an already running Speedtest.
 
+### v1.2.1 validation (2026-12-18)
+
+- Corrected Speedtest script verified on Orange FunBox 6 with Zabbix 8.0.0, Fedora 44, Podman and PostgreSQL 16: one manual and two automatic measurements succeeded; all five Speedtest items received data and no host items were unsupported.
+- Nine mocked JavaScript regression scenarios passed: zero entries, empty placeholder (numeric and string zeros), normal results, malformed previous record, stale results, API failure, timeout and an already running test.
+- The publication file uses the original 7.0 export format and preserves all 43 UUIDs, item keys and original settings apart from the Speedtest script. The script is identical to the validated production export.
+- A clean import or upgrade of the v1.2.1 YAML on Zabbix 7.0 LTS or 8.0 has not been tested. The earlier v1.2 validation remains historical.
+
 ## Known limitations
 
 - The template uses an internal router API that may change with firmware updates.
 - Compatibility with other FunBox models has not been tested.
-- Compatibility with other Zabbix versions has not been verified.
+- Compatibility beyond the environments and tests documented above has not been established.
 - Speedtest latency units and some GPON unit conversions are inferred from API values and router interface observations rather than official API documentation.
-- The first Speedtest execution without previous results has been tested using simulation, not on a router with empty measurement history.
+- The empty placeholder result reported by a physical FunBox was tested successfully on Zabbix 8.0.0. A zero-entry response was tested only in simulation.
 - Simultaneous Speedtest requests may still introduce race conditions.
 - Not all alarm conditions have been reproduced on physical hardware.
 - Historical data preservation during template upgrades has not been independently tested.
@@ -309,6 +316,13 @@ Simulated Speedtest scenarios include:
 - GPON monitoring requires the corresponding optical diagnostics to be available through the router API.
 
 ## Changelog
+
+### v1.2.1
+
+- Fixed Speedtest failing with `Invalid previous timestamp: Downstream` when the router reports a placeholder result despite a nonzero result count.
+- Accept the observed uninitialized record as an empty baseline while retaining invalid-timestamp and stale-result checks.
+- Preserve the original Zabbix 7.0 export structure, UUIDs, macros, intervals and graphs.
+- Document physical and simulated validation and remaining import-test limitations.
 
 ### v1.2
 
